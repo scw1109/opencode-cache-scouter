@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.14
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Run quality checks
+        run: bun run check
+      - name: Rebuild distribution
+        run: bun run build
+      - name: Verify committed distribution
+        run: git diff --exit-code -- dist/
+      - name: Detect untracked distribution files
+        shell: bash
+        run: |
+          untracked_dist="$(git ls-files --others --exclude-standard -- dist/)"
+          if [ -n "$untracked_dist" ]; then
+            printf '%s\n' "Untracked files found in dist/:"
+            printf '%s\n' "$untracked_dist"
+            exit 1
+          fi
+      - name: Dry-run package
+        run: bun pm pack --dry-run

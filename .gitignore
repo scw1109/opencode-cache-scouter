@@ -1,0 +1,7 @@
+node_modules/
+.omo/
+/DESIGN*.md
+/THINKING*.md
+/INVESTIGATION*.md
+/PUBLISHING.md
+/docs/internal/
