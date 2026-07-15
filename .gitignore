@@ -1,5 +1,6 @@
 node_modules/
 .omo/
+.opencode/
 /DESIGN*.md
 /THINKING*.md
 /INVESTIGATION*.md
