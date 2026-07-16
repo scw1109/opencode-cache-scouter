@@ -51,7 +51,7 @@ opencode plug cache-scouter-opencode-plugin
 - `Write = tokens.cache.write`
 - `Input Context = Input + Cached + Write`
 - `Cache % = Cached / (Input + Cached)` when the denominator is positive, otherwise `--`
-- `Current user action` keeps input, output, reasoning, cache read, cache write, and step count separate
+- `Current user action` shows reasoning as a component of output, not an additional output total; it keeps cache read, cache write, and step count separate
 
 Output and reasoning do not count toward Input Context.
 
@@ -77,6 +77,7 @@ Output and reasoning do not count toward Input Context.
 - Missing telemetry is ignored, zero is still a real value, and `--` appears when all 30 points are missing
 - Unicode blocks are the default trend glyphs
 - ASCII fallback uses `.` for missing telemetry
+- Current action shows `reasoning` with `steps`; reasoning is a subset of the reported output total and is not added to it
 - Current action cache totals use `·` when cache telemetry is missing and `+` when a subtotal is partial because another step lacked telemetry
 
 ## Privacy and data storage

@@ -77,7 +77,7 @@ function renderAction(snapshot: RenderSnapshot, width: number, glyphSet: TrendGl
   return [
     fitLine(`  input ${action.input} · output ${action.output}`, width),
     fitLine(`  cache read ${cacheRead} · write ${cacheWrite}`, width),
-    fitLine(`  steps ${action.steps}`, width),
+    fitLine(`  reasoning ${action.reasoning} · steps ${action.steps}`, width),
   ]
 }
 

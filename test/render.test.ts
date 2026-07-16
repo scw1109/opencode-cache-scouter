@@ -30,7 +30,7 @@ describe("cache scouter rendering", () => {
       "User action · Jul 08, 05:37Z",
       "  input 3.6K · output 116",
       "  cache read 155.6K · write 0",
-      "  steps 2",
+      "  reasoning 82 · steps 2",
     ])
     expect(text).not.toContain("Last 5 Actions")
   })

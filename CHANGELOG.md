@@ -6,6 +6,10 @@ The format follows Keep a Changelog and the project uses SemVer.
 
 ## [Unreleased]
 
+### Changed
+
+- Restored reasoning tokens in the current user action summary as a subset of output
+
 ## [0.1.0] - 2026-07-14
 
 ### Added

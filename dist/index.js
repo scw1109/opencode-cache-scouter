@@ -321,7 +321,7 @@ function renderAction(snapshot, width, glyphSet) {
   return [
     fitLine(`  input ${action.input} \xB7 output ${action.output}`, width),
     fitLine(`  cache read ${cacheRead} \xB7 write ${cacheWrite}`, width),
-    fitLine(`  steps ${action.steps}`, width)
+    fitLine(`  reasoning ${action.reasoning} \xB7 steps ${action.steps}`, width)
   ];
 }
 function formatActionCache(value, telemetry, glyphSet) {
