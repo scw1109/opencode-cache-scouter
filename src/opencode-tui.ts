@@ -51,6 +51,7 @@ export type CacheScouterMessage = {
   readonly id?: string
   readonly parentID?: string
   readonly role: string
+  readonly text?: string
   readonly time: {
     readonly created?: number
     readonly completed?: number

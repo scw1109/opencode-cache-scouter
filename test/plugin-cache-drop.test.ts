@@ -45,16 +45,10 @@ describe("cache scouter cache-drop rendering", () => {
     registerCacheScouter(api)
     if (sidebar === undefined) throw new Error("sidebar slot callback was not registered")
 
-    const setup = await testRender(() => sidebar?.({}, { session_id: "session-a" }) ?? null, { width: 50, height: 24 })
-    try {
-      await setup.renderOnce()
-      const text = frameText(setup.captureSpans())
+    const text = await renderSidebarText(sidebar)
 
-      expect(text).toContain("Cache drop")
-      expect(normalizeFrameText(text)).toContain("Cache may have expired, rebuilt, or been reset.")
-    } finally {
-      setup.renderer.destroy()
-    }
+    expect(text).toContain("Cache drop")
+    expect(text).toContain("Cache may have expired, rebuilt, or been reset.")
   })
 
   test("given an unattributed prompt cache drop when persisting through the plugin then stored samples exclude its preview", async () => {
@@ -78,13 +72,7 @@ describe("cache scouter cache-drop rendering", () => {
     ])
 
     if (sidebar === undefined) throw new Error("sidebar slot callback was not registered")
-    const setup = await testRender(() => sidebar?.({}, { session_id: "session-a" }) ?? null, { width: 50, height: 24 })
-    try {
-      await setup.renderOnce()
-      expect(normalizeFrameText(frameText(setup.captureSpans()))).toContain("Cache appears to be rebuilding.")
-    } finally {
-      setup.renderer.destroy()
-    }
+    expect(await renderSidebarText(sidebar)).toContain("Cache appears to be rebuilding.")
   })
 
   test("given a recovered sharp cache drop when rendering then it retains a cache-drop reference in the sidebar", async () => {
@@ -116,14 +104,7 @@ describe("cache scouter cache-drop rendering", () => {
 
 function dropMessages(parentID = "user-drop", dropWrite = 100) {
   return [
-    { id: "user-warm", role: "user", time: {} },
-    {
-      id: "step-warm",
-      parentID: parentID === "missing-user" ? parentID : "user-warm",
-      role: "assistant",
-      time: { completed: Date.parse("2026-07-16T11:59:00.000Z") },
-      tokens: { input: 10, output: 0, reasoning: 0, cache: { read: 90, write: 0 } },
-    },
+    ...warmMessages(parentID === "missing-user" ? parentID : "user-warm"),
     { id: "user-drop", role: "user", time: {} },
     {
       id: "step-drop",
@@ -151,6 +132,19 @@ function recoveredDropMessages() {
       },
     ]
   })
+}
+
+function warmMessages(parentID = "user-warm") {
+  return [
+    { id: "user-warm", role: "user", time: {} },
+    {
+      id: "step-warm",
+      parentID,
+      role: "assistant",
+      time: { completed: Date.parse("2026-07-16T11:59:00.000Z") },
+      tokens: { input: 10, output: 0, reasoning: 0, cache: { read: 90, write: 0 } },
+    },
+  ]
 }
 
 function stepEvent(stepID: string, timestamp: string, input: number, read: number, write: number): CacheStepEndedEvent {
@@ -186,4 +180,14 @@ function storedSample(
 
 function normalizeFrameText(value: string): string {
   return value.replace(/\s+/g, " ").trim()
+}
+
+async function renderSidebarText(sidebar: CacheScouterSlot): Promise<string> {
+  const setup = await testRender(() => sidebar({}, { session_id: "session-a" }), { width: 50, height: 24 })
+  try {
+    await setup.renderOnce()
+    return normalizeFrameText(frameText(setup.captureSpans()))
+  } finally {
+    setup.renderer.destroy()
+  }
 }

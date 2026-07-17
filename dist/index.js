@@ -786,8 +786,8 @@ function CacheScouterSidebar(props) {
       ...previousCacheDropEpisode === undefined ? {} : {
         previous: previousCacheDropEpisode
       },
-      promptForAction() {
-        return;
+      promptForAction(actionID) {
+        return messages.find((message) => message.id === actionID && message.role === "user")?.text;
       }
     });
     if (cacheDropEpisode === undefined)
