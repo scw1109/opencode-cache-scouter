@@ -1,9 +1,11 @@
 import type { JSX } from "@opentui/solid"
 import { createSignal } from "solid-js"
+import { detectCacheDropEpisode } from "./cache-drop.js"
 import { logBoundaryError, safeDispose, safeRun } from "./plugin-boundary.js"
 import { renderSidebarContent } from "./render.js"
 import { sampleForStepEndedEvent, readSessionSamples } from "./session-samples.js"
 import { appendSample } from "./storage.js"
+import type { CacheDropEpisode } from "./cache-drop.js"
 import type { CacheStepEndedEvent, TuiApi, TuiPluginModule } from "./opencode-tui.js"
 
 export type CacheScouterClock = {
@@ -17,6 +19,7 @@ export type CacheScouterRuntime = {
 export function registerCacheScouter(api: TuiApi, runtime: CacheScouterRuntime = {}): () => void {
   const clock = runtime.clock ?? systemClock
   const [revision, setRevision] = createSignal(0)
+  const cacheDropEpisodes = new Map<string, CacheDropEpisode>()
   const cleanups: Array<() => void> = []
   let disposed = false
   let unregisterLifecycle: (() => void) | undefined
@@ -24,6 +27,7 @@ export function registerCacheScouter(api: TuiApi, runtime: CacheScouterRuntime =
   const dispose = (unregister: boolean): void => {
     if (disposed) return
     disposed = true
+    cacheDropEpisodes.clear()
     for (const cleanup of cleanups.reverse()) cleanup()
     if (unregister && unregisterLifecycle !== undefined) {
       const remove = unregisterLifecycle
@@ -33,7 +37,7 @@ export function registerCacheScouter(api: TuiApi, runtime: CacheScouterRuntime =
   }
 
   registerEvent(api, cleanups, setRevision)
-  registerSlot(api, clock, revision)
+  registerSlot(api, { clock, revision, cacheDropEpisodes })
 
   try {
     unregisterLifecycle = api.lifecycle.onDispose(() => dispose(false))
@@ -79,13 +83,19 @@ function registerEvent(
   }
 }
 
-function registerSlot(api: TuiApi, clock: CacheScouterClock, revision: () => number): void {
+type CacheScouterSlotRuntime = {
+  readonly clock: CacheScouterClock
+  readonly revision: () => number
+  readonly cacheDropEpisodes: Map<string, CacheDropEpisode>
+}
+
+function registerSlot(api: TuiApi, runtime: CacheScouterSlotRuntime): void {
   try {
     api.slots.register({
       order: 220,
       slots: {
         sidebar_content(_context, { session_id }) {
-          return <CacheScouterSidebar api={api} sessionID={session_id} clock={clock} revision={revision} />
+          return <CacheScouterSidebar api={api} sessionID={session_id} runtime={runtime} />
         },
       },
     })
@@ -99,15 +109,24 @@ function registerSlot(api: TuiApi, clock: CacheScouterClock, revision: () => num
 function CacheScouterSidebar(props: {
   readonly api: TuiApi
   readonly sessionID: string
-  readonly clock: CacheScouterClock
-  readonly revision: () => number
+  readonly runtime: CacheScouterSlotRuntime
 }): JSX.Element | null {
-  return safeSidebarSlot("slot.sidebar_content", props.revision, () =>
-    renderSidebarContent(
-      readSessionSamples(props.api.kv, props.sessionID, props.api.state.session.messages(props.sessionID)),
-      props.clock.now(),
-    ),
-  )
+  return safeSidebarSlot("slot.sidebar_content", props.runtime.revision, () => {
+    const messages = props.api.state.session.messages(props.sessionID)
+    const samples = readSessionSamples(props.api.kv, props.sessionID, messages)
+    const previousCacheDropEpisode = props.runtime.cacheDropEpisodes.get(props.sessionID)
+    const cacheDropEpisode = detectCacheDropEpisode(samples, {
+      ...(previousCacheDropEpisode === undefined ? {} : { previous: previousCacheDropEpisode }),
+      promptForAction() {
+        return undefined
+      },
+    })
+    if (cacheDropEpisode === undefined) props.runtime.cacheDropEpisodes.delete(props.sessionID)
+    else props.runtime.cacheDropEpisodes.set(props.sessionID, cacheDropEpisode)
+    return renderSidebarContent(samples, props.runtime.clock.now(), {
+      ...(cacheDropEpisode === undefined ? {} : { cacheDropEpisode }),
+    })
+  })
 }
 
 function recordStepEndedEvent(
@@ -132,10 +151,16 @@ function safeSidebarSlot(scope: string, revision: () => number, render: () => st
     return (
       <box flexShrink={0} flexDirection="column">
         {() => {
-          revision()
-          return render()
-            .split("\n")
-            .map((line) => <text>{line}</text>)
+          try {
+            revision()
+            return render()
+              .split("\n")
+              .map((line) => <text>{line}</text>)
+          } catch (error: unknown) {
+            // no-excuse-ok: catch — deferred slot rendering must not escape into the host
+            logBoundaryError(scope, error)
+            return []
+          }
         }}
       </box>
     )

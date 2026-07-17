@@ -1,5 +1,9 @@
 import type { CacheStepEndedEvent, TuiApi } from "../src/opencode-tui.js"
 
+export type FakeKv = TuiApi["kv"] & {
+  readonly store: Map<string, unknown>
+}
+
 export type FakeApi = TuiApi & {
   readonly emit: (event: CacheStepEndedEvent) => void
   readonly dispose: () => void
@@ -94,10 +98,11 @@ export function throwingKv(message: string): TuiApi["kv"] {
   }
 }
 
-export function fakeKv(): TuiApi["kv"] {
+export function fakeKv(): FakeKv {
   const store = new Map<string, unknown>()
   return {
     ready: true,
+    store,
     get<Value = unknown>(key: string, fallback?: Value): Value {
       if (!store.has(key)) return fallback as Value
       return store.get(key) as Value
