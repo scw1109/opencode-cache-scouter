@@ -1,4 +1,6 @@
 import { aggregateUserActions } from "./actions.js"
+import { renderCacheDropRows } from "./cache-drop-render.js"
+import type { CacheDropEpisode } from "./cache-drop.js"
 import {
   classifyStatus,
   createMetrics,
@@ -7,19 +9,27 @@ import {
   formatTokenCount,
   type CacheSample,
 } from "./metrics.js"
-import { renderCacheScouter, type CacheScouterRenderOptions, type RenderSnapshot } from "./render-layout.js"
+import {
+  renderCacheScouter,
+  type CacheScouterRenderOptions as CacheScouterLayoutOptions,
+  type RenderSnapshot,
+} from "./render-layout.js"
 
-export type { CacheScouterRenderOptions } from "./render-layout.js"
+export type CacheScouterRenderOptions = CacheScouterLayoutOptions & {
+  readonly cacheDropEpisode?: CacheDropEpisode
+}
 
 export function renderSidebarContent(
   samples: readonly CacheSample[],
   now: Date,
   options: CacheScouterRenderOptions = {},
 ): string {
-  return renderCacheScouter(createSnapshot(samples, now), samples, options)
+  const cacheDropRows =
+    options.cacheDropEpisode === undefined ? [] : renderCacheDropRows(options.cacheDropEpisode, options)
+  return renderCacheScouter({ ...createSnapshot(samples, now), cacheDropRows }, samples, options)
 }
 
-function createSnapshot(samples: readonly CacheSample[], now: Date): RenderSnapshot {
+function createSnapshot(samples: readonly CacheSample[], now: Date): Omit<RenderSnapshot, "cacheDropRows"> {
   const current = samples.at(-1)
   const metrics = current === undefined ? undefined : createMetrics(current)
   const action = aggregateUserActions(samples).at(-1)

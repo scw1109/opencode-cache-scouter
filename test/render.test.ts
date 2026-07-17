@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { renderSidebarContent } from "../src/render.js"
+import { renderCacheDropRows } from "../src/cache-drop-render.js"
+import type { CacheDropEpisode } from "../src/cache-drop.js"
 import type { CacheSample } from "../src/metrics.js"
 
 describe("cache scouter rendering", () => {
@@ -221,6 +223,36 @@ describe("cache scouter rendering", () => {
     expect(missing).toContain("  cache read . · write .")
     expect(zero).toContain("  cached      0")
     expect(zero).toContain("  new         10 · write 0")
+  })
+
+  test("given an attributed cache-drop episode when rendering normal, narrow, ASCII, and Unicode frames then every new row fits", () => {
+    const episode: CacheDropEpisode = {
+      stepID: "step-drop",
+      actionID: "user-drop",
+      baselinePercent: 90,
+      cachePercent: 40,
+      dropPercentagePoints: 50,
+      promptPreview: "Rebuild the cache boundary.",
+      guidance: "New direction? Consider a focused session.",
+    }
+    const fullRows = renderCacheDropRows(episode, { width: 64 })
+
+    expect(fullRows).toContain("  linked      user prompt")
+    expect(fullRows).toContain("  hint        New direction? Consider a focused session.")
+
+    for (const glyphSet of ["unicode", "ascii"] as const) {
+      for (const width of [48, 19]) {
+        const rows = renderCacheDropRows(episode, { width, glyphSet })
+
+        expect(rows).toContain("Cache drop")
+        if (width === 48) {
+          expect(rows).toContain("  change      90% -> 40% (-50pp)")
+          expect(rows).toContain("  linked      user prompt")
+          expect(rows.join(" ").replace(/\s+/g, " ")).toContain("Rebuild the cache boundary.")
+        }
+        expect(rows.every((row: string) => row.length <= width)).toBe(true)
+      }
+    }
   })
 })
 
