@@ -27,6 +27,7 @@ export type RenderSnapshot = {
         readonly timestamp: string
       }
     | undefined
+  readonly cacheDropRows: readonly string[]
 }
 
 const DEFAULT_WIDTH = 32
@@ -61,6 +62,7 @@ function renderExpanded(
     fitLine(`  ${"new".padEnd(CURRENT_LABEL_WIDTH, " ")}${input} · write ${write}`, width),
     fitLine(width >= "Step trend · last 30".length ? "Step trend · last 30" : "Step trend", width),
     ...renderTrendLines(samples, snapshot.percentage ?? "--", width, glyphSet),
+    ...snapshot.cacheDropRows,
     fitLine(`User action · ${snapshot.action?.timestamp ?? "--"}`, width),
     ...renderAction(snapshot, width, glyphSet),
   ]
@@ -130,6 +132,43 @@ function trim(value: number): string {
   return Number.isInteger(value) ? `${value}` : value.toFixed(1).replace(/\.0$/, "")
 }
 
-function fitLine(value: string, width: number): string {
-  return value.length <= width ? value : `${value.slice(0, Math.max(0, width - 1))}…`
+export function fitLine(value: string, width: number): string {
+  return displayWidth(value) <= width ? value : `${takeDisplayWidth(value, Math.max(0, width - 1))}…`
+}
+
+export function displayWidth(value: string): number {
+  let width = 0
+  for (const symbol of value) width += symbolWidth(symbol)
+  return width
+}
+
+export function takeDisplayWidth(value: string, width: number): string {
+  let result = ""
+  let used = 0
+  for (const symbol of value) {
+    const nextWidth = symbolWidth(symbol)
+    if (used + nextWidth > width) break
+    result += symbol
+    used += nextWidth
+  }
+  return result
+}
+
+function symbolWidth(symbol: string): number {
+  const point = symbol.codePointAt(0)
+  if (point === undefined || point === 0x200d || (point >= 0x300 && point <= 0x36f)) return 0
+  return isWideCodePoint(point) ? 2 : 1
+}
+
+function isWideCodePoint(point: number): boolean {
+  return (
+    (point >= 0x1100 && point <= 0x115f) ||
+    (point >= 0x2e80 && point <= 0xa4cf) ||
+    (point >= 0xac00 && point <= 0xd7a3) ||
+    (point >= 0xf900 && point <= 0xfaff) ||
+    (point >= 0xfe10 && point <= 0xfe19) ||
+    (point >= 0xff01 && point <= 0xff60) ||
+    (point >= 0xffe0 && point <= 0xffe6) ||
+    (point >= 0x1f300 && point <= 0x1faff)
+  )
 }
