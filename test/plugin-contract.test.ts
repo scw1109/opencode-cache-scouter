@@ -21,6 +21,9 @@ describe("cache scouter host plugin contract", () => {
             return []
           },
         },
+        part() {
+          return []
+        },
       },
       event: {
         on() {
@@ -64,6 +67,9 @@ describe("cache scouter host plugin contract", () => {
           messages() {
             return []
           },
+        },
+        part() {
+          return []
         },
       },
       event: {

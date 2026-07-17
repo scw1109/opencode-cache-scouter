@@ -118,7 +118,16 @@ function CacheScouterSidebar(props: {
     const cacheDropEpisode = detectCacheDropEpisode(samples, {
       ...(previousCacheDropEpisode === undefined ? {} : { previous: previousCacheDropEpisode }),
       promptForAction(actionID) {
-        return messages.find((message) => message.id === actionID && message.role === "user")?.text
+        const userMessage = messages.find((message) => message.id === actionID && message.role === "user")
+        if (userMessage?.text !== undefined) return userMessage.text
+        if (userMessage === undefined) return undefined
+
+        return props.api.state
+          .part(actionID)
+          .flatMap((part) =>
+            part.type === "text" && part.synthetic !== true && part.text !== undefined ? [part.text] : [],
+          )
+          .join("\n\n")
       },
     })
     if (cacheDropEpisode === undefined) props.runtime.cacheDropEpisodes.delete(props.sessionID)

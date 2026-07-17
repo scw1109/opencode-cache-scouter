@@ -787,7 +787,14 @@ function CacheScouterSidebar(props) {
         previous: previousCacheDropEpisode
       },
       promptForAction(actionID) {
-        return messages.find((message) => message.id === actionID && message.role === "user")?.text;
+        const userMessage = messages.find((message) => message.id === actionID && message.role === "user");
+        if (userMessage?.text !== undefined)
+          return userMessage.text;
+        if (userMessage === undefined)
+          return;
+        return props.api.state.part(actionID).flatMap((part) => part.type === "text" && part.synthetic !== true && part.text !== undefined ? [part.text] : []).join(`
+
+`);
       }
     });
     if (cacheDropEpisode === undefined)

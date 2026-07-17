@@ -59,10 +59,17 @@ export type CacheScouterMessage = {
   readonly tokens?: CacheStepEndedPayload["tokens"]
 }
 
+export type CacheScouterMessagePart = {
+  readonly type: string
+  readonly text?: string
+  readonly synthetic?: boolean
+}
+
 export type TuiState = {
   readonly session: {
     readonly messages: (sessionID: string) => ReadonlyArray<CacheScouterMessage>
   }
+  readonly part: (messageID: string) => ReadonlyArray<CacheScouterMessagePart>
 }
 
 export type CacheScouterSlotProps = {

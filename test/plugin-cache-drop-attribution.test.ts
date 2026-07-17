@@ -64,6 +64,36 @@ describe("cache scouter cache-drop prompt attribution", () => {
     expect(text).toContain("NEAREST_TOKEN")
     expect(text).not.toContain("FAR_TOKEN")
   })
+
+  test("given an explicit user parent with text parts when rendering a cache drop then it previews the visible text parts", async () => {
+    let sidebar: CacheScouterSlot | undefined
+    const api = fakeApi({
+      messages: textPartDropMessages(),
+      parts: {
+        "user-parts": [
+          { type: "text", text: "FIRST_PART_TOKEN" },
+          { type: "text", text: "SYNTHETIC_PART_TOKEN", synthetic: true },
+          { type: "file", text: "FILE_PART_TOKEN" },
+          { type: "text", text: "SECOND_PART_TOKEN" },
+        ],
+      },
+      captureSlots(slots) {
+        sidebar = slots.sidebar_content
+      },
+    })
+
+    registerCacheScouter(api)
+    api.emit(stepEvent("step-warm", "2026-07-16T11:59:00.000Z", 10, 90, 0))
+    api.emit(stepEvent("step-drop", "2026-07-16T12:00:00.000Z", 60, 0, 100))
+
+    if (sidebar === undefined) throw new Error("sidebar slot callback was not registered")
+    const text = await renderSidebarText(sidebar)
+
+    expect(text).toContain("FIRST_PART_TOKEN")
+    expect(text).toContain("SECOND_PART_TOKEN")
+    expect(text).not.toContain("SYNTHETIC_PART_TOKEN")
+    expect(text).not.toContain("FILE_PART_TOKEN")
+  })
 })
 
 function explicitParentDropMessages() {
@@ -91,6 +121,10 @@ function nearestPrecedingDropMessages() {
     { id: "user-nearest", role: "user", text: "NEAREST_TOKEN", time: {} },
     cacheDropAssistant(),
   ]
+}
+
+function textPartDropMessages() {
+  return [...warmMessages(), { id: "user-parts", role: "user", time: {} }, cacheDropAssistant("user-parts")]
 }
 
 function warmMessages() {

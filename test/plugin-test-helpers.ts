@@ -1,4 +1,4 @@
-import type { CacheStepEndedEvent, TuiApi } from "../src/opencode-tui.js"
+import type { CacheScouterMessagePart, CacheStepEndedEvent, TuiApi } from "../src/opencode-tui.js"
 
 export type FakeKv = TuiApi["kv"] & {
   readonly store: Map<string, unknown>
@@ -25,6 +25,7 @@ export function fakeApi(
   options: {
     readonly kv?: TuiApi["kv"]
     readonly messages?: ReadonlyArray<ReturnType<TuiApi["state"]["session"]["messages"]>[number]>
+    readonly parts?: Readonly<Record<string, ReadonlyArray<CacheScouterMessagePart>>>
     readonly captureSlots?: (slots: Parameters<TuiApi["slots"]["register"]>[0]["slots"]) => void
     readonly requestRender?: () => void
     readonly slots?: Pick<TuiApi["slots"], "register">
@@ -41,6 +42,9 @@ export function fakeApi(
         messages() {
           return options.messages ?? []
         },
+      },
+      part(messageID) {
+        return options.parts?.[messageID] ?? []
       },
     },
     event: {
