@@ -6,6 +6,117 @@ import { createElement as _$createElement } from "@opentui/solid";
 import { createComponent as _$createComponent } from "@opentui/solid";
 import { createSignal } from "solid-js";
 
+// src/arithmetic.ts
+function saturatedAdd(left, right) {
+  return left > Number.MAX_VALUE - right ? Number.MAX_VALUE : left + right;
+}
+function safeCacheRatio(input, cached) {
+  const total = input + cached;
+  if (Number.isFinite(total))
+    return total === 0 ? undefined : cached / total;
+  const largest = Math.max(input, cached);
+  if (largest === 0)
+    return;
+  return cached / largest / (input / largest + cached / largest);
+}
+
+// src/cache-drop.ts
+var RECENT_SAMPLE_CAP = 30;
+var BASELINE_SAMPLE_CAP = 5;
+var DROP_THRESHOLD_PERCENTAGE_POINTS = 40;
+var RECOVERY_THRESHOLD_PERCENTAGE_POINTS = 15;
+var CACHE_DROP_GUIDANCE = {
+  linkedAction: "New direction? Consider a focused session.",
+  rebuilding: "Cache appears to be rebuilding.",
+  unresolved: "Cache may have expired, rebuilt, or been reset."
+};
+function detectCacheDropEpisode(samples, options) {
+  const recentSamples = samples.slice(-RECENT_SAMPLE_CAP);
+  const validSamples = recentSamples.flatMap((sample) => {
+    const valid = toValidCacheSample(sample);
+    return valid === undefined ? [] : [valid];
+  });
+  const previous = options.previous;
+  if (previous !== undefined) {
+    const latest = validSamples.at(-1);
+    if (latest === undefined)
+      return previous;
+    const triggerIndex = validSamples.findIndex((sample) => sample.sample.stepID === previous.stepID);
+    const recoveryCandidates = triggerIndex < 0 ? validSamples : validSamples.slice(triggerIndex + 1);
+    const recovered = recoveryCandidates.some((sample) => previous.baselinePercent - sample.cachePercent <= RECOVERY_THRESHOLD_PERCENTAGE_POINTS);
+    if (!recovered && latest !== undefined && previous.baselinePercent - latest.cachePercent > RECOVERY_THRESHOLD_PERCENTAGE_POINTS) {
+      return previous;
+    }
+  }
+  return detectActiveEpisode(validSamples, options.promptForAction);
+}
+function detectActiveEpisode(validSamples, promptForAction) {
+  let activeEpisode;
+  let latestEpisode;
+  for (let index = 0;index < validSamples.length; index += 1) {
+    const current = validSamples[index];
+    if (current === undefined)
+      continue;
+    if (activeEpisode !== undefined) {
+      if (activeEpisode.baselinePercent - current.cachePercent <= RECOVERY_THRESHOLD_PERCENTAGE_POINTS)
+        activeEpisode = undefined;
+      else
+        continue;
+    }
+    const baseline = median(validSamples.slice(Math.max(0, index - BASELINE_SAMPLE_CAP), index).map((item) => item.cachePercent));
+    if (baseline === undefined)
+      continue;
+    const dropPercentagePoints = baseline - current.cachePercent;
+    if (dropPercentagePoints <= DROP_THRESHOLD_PERCENTAGE_POINTS)
+      continue;
+    const episode = createEpisode(current, baseline, dropPercentagePoints, validSamples.slice(Math.max(0, index - BASELINE_SAMPLE_CAP), index), promptForAction);
+    activeEpisode = episode;
+    latestEpisode = episode;
+  }
+  return latestEpisode;
+}
+function createEpisode(current, baselinePercent, dropPercentagePoints, preceding, promptForAction) {
+  const actionID = current.sample.actionID;
+  const promptPreview = actionID === undefined ? undefined : normalizePrompt(promptForAction(actionID));
+  const medianPrecedingWrite = median(preceding.map((sample) => sample.cacheWrite));
+  const guidance = promptPreview !== undefined ? CACHE_DROP_GUIDANCE.linkedAction : medianPrecedingWrite !== undefined && current.cacheWrite > medianPrecedingWrite ? CACHE_DROP_GUIDANCE.rebuilding : CACHE_DROP_GUIDANCE.unresolved;
+  return {
+    stepID: current.sample.stepID,
+    ...actionID === undefined ? {} : { actionID },
+    baselinePercent,
+    cachePercent: current.cachePercent,
+    dropPercentagePoints,
+    ...promptPreview === undefined ? {} : { promptPreview },
+    guidance
+  };
+}
+function toValidCacheSample(sample) {
+  const cache = sample.tokens.cache;
+  if (cache === undefined)
+    return;
+  const ratio = safeCacheRatio(sample.tokens.input, cache.read);
+  if (ratio === undefined)
+    return;
+  return { sample, cachePercent: ratio * 100, cacheWrite: cache.write };
+}
+function normalizePrompt(value) {
+  const normalized = value?.replace(/\s+/g, " ").trim();
+  return normalized === "" ? undefined : normalized;
+}
+function median(values) {
+  if (values.length === 0)
+    return;
+  const sorted = [...values].sort((left, right) => left - right);
+  const middle = Math.floor(sorted.length / 2);
+  const upper = sorted[middle];
+  if (upper === undefined)
+    return;
+  if (sorted.length % 2 === 1)
+    return upper;
+  const lower = sorted[middle - 1];
+  return lower === undefined ? undefined : (lower + upper) / 2;
+}
+
 // src/plugin-boundary.ts
 function safeRun(scope, action) {
   try {
@@ -28,20 +139,6 @@ function formatErrorMessage(error) {
   if (error instanceof Error)
     return error.message.length === 0 ? error.name : error.message;
   return typeof error === "string" ? error : String(error);
-}
-
-// src/arithmetic.ts
-function saturatedAdd(left, right) {
-  return left > Number.MAX_VALUE - right ? Number.MAX_VALUE : left + right;
-}
-function safeCacheRatio(input, cached) {
-  const total = input + cached;
-  if (Number.isFinite(total))
-    return total === 0 ? undefined : cached / total;
-  const largest = Math.max(input, cached);
-  if (largest === 0)
-    return;
-  return cached / largest / (input / largest + cached / largest);
 }
 
 // src/actions.ts
@@ -155,6 +252,161 @@ function scaleTrendPoints(points, glyphSet = "unicode") {
     const index = Math.min(levels.length - 1, Math.floor(ratio * (levels.length - 1)));
     return levels[index] ?? levels[0] ?? (glyphSet === "unicode" ? "\xB7" : ".");
   });
+}
+
+// src/render-layout.ts
+var DEFAULT_WIDTH = 32;
+var CURRENT_LABEL_WIDTH = 12;
+function renderCacheScouter(snapshot, samples, options = {}) {
+  const width = Math.max(1, options.width ?? DEFAULT_WIDTH);
+  const glyphSet = options.glyphSet ?? "unicode";
+  return renderExpanded(snapshot, samples, width, glyphSet);
+}
+function renderExpanded(snapshot, samples, width, glyphSet) {
+  const missing = glyphSet === "unicode" ? "\xB7" : ".";
+  const context = snapshot.context ?? missing;
+  const cached = formatCurrentMetric(snapshot.cached, missing);
+  const input = formatCurrentMetric(snapshot.input, missing);
+  const write = formatCurrentMetric(snapshot.write, missing);
+  const lines = [
+    fitLine("Cache Scouter", width),
+    fitLine(`Current step \xB7 ${snapshot.timestamp ?? "--"}`, width),
+    currentRow("context", context, width),
+    currentRow("cached", cached, width),
+    fitLine(`  ${"new".padEnd(CURRENT_LABEL_WIDTH, " ")}${input} \xB7 write ${write}`, width),
+    fitLine(width >= "Step trend \xB7 last 30".length ? "Step trend \xB7 last 30" : "Step trend", width),
+    ...renderTrendLines(samples, snapshot.percentage ?? "--", width, glyphSet),
+    ...snapshot.cacheDropRows,
+    fitLine(`User action \xB7 ${snapshot.action?.timestamp ?? "--"}`, width),
+    ...renderAction(snapshot, width, glyphSet)
+  ];
+  return lines.join(`
+`);
+}
+function renderAction(snapshot, width, glyphSet) {
+  const action = snapshot.action;
+  const childWidth = Math.max(1, width - 2);
+  if (action === undefined)
+    return [fitLine(`  ${fitLine("No completed samples yet.", childWidth)}`, width)];
+  const cacheRead = formatActionCache(action.cacheRead, action.readTelemetry, glyphSet);
+  const cacheWrite = formatActionCache(action.cacheWrite, action.writeTelemetry, glyphSet);
+  return [
+    fitLine(`  input ${action.input} \xB7 output ${action.output}`, width),
+    fitLine(`  cache read ${cacheRead} \xB7 write ${cacheWrite}`, width),
+    fitLine(`  reasoning ${action.reasoning} \xB7 steps ${action.steps}`, width)
+  ];
+}
+function formatActionCache(value, telemetry, glyphSet) {
+  const missing = glyphSet === "unicode" ? "\xB7" : ".";
+  if (telemetry === "missing")
+    return missing;
+  if (value === undefined)
+    return missing;
+  return telemetry === "partial" ? `${value}+` : value;
+}
+function currentRow(label, value, width) {
+  return fitLine(`  ${label.padEnd(CURRENT_LABEL_WIDTH, " ")}${value}`, width);
+}
+function formatCurrentMetric(value, missing) {
+  return value === undefined ? missing : formatNumber(value);
+}
+function renderTrend(points, width, glyphSet) {
+  return scaleTrendPoints(points.slice(-width), glyphSet).join("");
+}
+function renderTrendLines(samples, percentage, width, glyphSet) {
+  const points = createTrendPoints(samples);
+  const values = points.flatMap((point) => point.kind === "value" && Number.isFinite(point.value) ? [point.value] : []);
+  const lowest = values.length === 0 ? "--" : `${Math.round(Math.min(...values) * 100)}%`;
+  const trend = renderTrend(points, Math.max(1, width - percentage.length - 2), glyphSet);
+  return [fitLine(`${trend}  ${percentage}`, width), currentRow("lowest", lowest, width)];
+}
+function formatNumber(value) {
+  if (value < 1000)
+    return `${value}`;
+  if (value < 1e6)
+    return `${trim(value / 1000)}K`;
+  return `${trim(value / 1e6)}M`;
+}
+function trim(value) {
+  return Number.isInteger(value) ? `${value}` : value.toFixed(1).replace(/\.0$/, "");
+}
+function fitLine(value, width) {
+  return displayWidth(value) <= width ? value : `${takeDisplayWidth(value, Math.max(0, width - 1))}\u2026`;
+}
+function displayWidth(value) {
+  let width = 0;
+  for (const symbol of value)
+    width += symbolWidth(symbol);
+  return width;
+}
+function takeDisplayWidth(value, width) {
+  let result = "";
+  let used = 0;
+  for (const symbol of value) {
+    const nextWidth = symbolWidth(symbol);
+    if (used + nextWidth > width)
+      break;
+    result += symbol;
+    used += nextWidth;
+  }
+  return result;
+}
+function symbolWidth(symbol) {
+  const point = symbol.codePointAt(0);
+  if (point === undefined || point === 8205 || point >= 768 && point <= 879)
+    return 0;
+  return isWideCodePoint(point) ? 2 : 1;
+}
+function isWideCodePoint(point) {
+  return point >= 4352 && point <= 4447 || point >= 11904 && point <= 42191 || point >= 44032 && point <= 55203 || point >= 63744 && point <= 64255 || point >= 65040 && point <= 65049 || point >= 65281 && point <= 65376 || point >= 65504 && point <= 65510 || point >= 127744 && point <= 129791;
+}
+
+// src/cache-drop-render.ts
+var DEFAULT_WIDTH2 = 32;
+var PROMPT_PREVIEW_LINE_CAP = 2;
+function renderCacheDropRows(episode, options = {}) {
+  const width = Math.max(1, options.width ?? DEFAULT_WIDTH2);
+  const linked = episode.promptPreview !== undefined;
+  const rows = [
+    "Cache drop",
+    `  change      ${formatPercentage(episode.baselinePercent)} -> ${formatPercentage(episode.cachePercent)} (-${Math.round(episode.dropPercentagePoints)}pp)`,
+    `  linked      ${linked ? "user prompt" : "not linked to a prompt"}`
+  ];
+  if (episode.promptPreview !== undefined)
+    rows.push(...renderPromptPreview(episode.promptPreview, width));
+  return [...rows.map((row) => fitLine(row, width)), ...renderHint(episode.guidance, width)];
+}
+function renderPromptPreview(promptPreview, width) {
+  const prefix = "  prompt      ";
+  const contentWidth = Math.max(1, width - displayWidth(prefix));
+  return wrapText(promptPreview, contentWidth, PROMPT_PREVIEW_LINE_CAP).map((line, index) => fitLine(index === 0 ? `${prefix}${line}` : `  ${line}`, width));
+}
+function renderHint(guidance, width) {
+  const prefix = "  hint        ";
+  const contentWidth = Math.max(1, width - displayWidth(prefix));
+  return wrapText(guidance, contentWidth).map((line, index) => fitLine(index === 0 ? `${prefix}${line}` : `  ${line}`, width));
+}
+function wrapText(value, width, lineCap = Number.POSITIVE_INFINITY) {
+  const lines = [];
+  let remaining = value;
+  while (remaining.length > 0 && lines.length < lineCap) {
+    const fragment = takeDisplayWidth(remaining, width);
+    if (fragment === "")
+      return [...lines, fitLine(remaining, width)];
+    const boundary = fragment.lastIndexOf(" ");
+    const line = displayWidth(remaining) <= width || boundary <= 0 ? fragment : fragment.slice(0, boundary);
+    lines.push(line);
+    remaining = remaining.slice(line.length).trimStart();
+  }
+  if (remaining.length === 0)
+    return lines.map((line) => fitLine(line, width));
+  const last = lines.at(-1);
+  if (last === undefined)
+    return [fitLine("\u2026", width)];
+  return [...lines.slice(0, -1), fitLine(`${last}\u2026`, width)];
+}
+function formatPercentage(value) {
+  return `${Math.round(value)}%`;
 }
 
 // src/metrics.ts
@@ -283,88 +535,10 @@ function trimTrailingZero(value) {
   return Number.isInteger(value) || value >= 1000000000000000000000 ? `${value}` : value.toFixed(1).replace(/\.0$/, "");
 }
 
-// src/render-layout.ts
-var DEFAULT_WIDTH = 32;
-var CURRENT_LABEL_WIDTH = 12;
-function renderCacheScouter(snapshot, samples, options = {}) {
-  const width = Math.max(1, options.width ?? DEFAULT_WIDTH);
-  const glyphSet = options.glyphSet ?? "unicode";
-  return renderExpanded(snapshot, samples, width, glyphSet);
-}
-function renderExpanded(snapshot, samples, width, glyphSet) {
-  const missing = glyphSet === "unicode" ? "\xB7" : ".";
-  const context = snapshot.context ?? missing;
-  const cached = formatCurrentMetric(snapshot.cached, missing);
-  const input = formatCurrentMetric(snapshot.input, missing);
-  const write = formatCurrentMetric(snapshot.write, missing);
-  const lines = [
-    fitLine("Cache Scouter", width),
-    fitLine(`Current step \xB7 ${snapshot.timestamp ?? "--"}`, width),
-    currentRow("context", context, width),
-    currentRow("cached", cached, width),
-    fitLine(`  ${"new".padEnd(CURRENT_LABEL_WIDTH, " ")}${input} \xB7 write ${write}`, width),
-    fitLine(width >= "Step trend \xB7 last 30".length ? "Step trend \xB7 last 30" : "Step trend", width),
-    ...renderTrendLines(samples, snapshot.percentage ?? "--", width, glyphSet),
-    fitLine(`User action \xB7 ${snapshot.action?.timestamp ?? "--"}`, width),
-    ...renderAction(snapshot, width, glyphSet)
-  ];
-  return lines.join(`
-`);
-}
-function renderAction(snapshot, width, glyphSet) {
-  const action = snapshot.action;
-  const childWidth = Math.max(1, width - 2);
-  if (action === undefined)
-    return [fitLine(`  ${fitLine("No completed samples yet.", childWidth)}`, width)];
-  const cacheRead = formatActionCache(action.cacheRead, action.readTelemetry, glyphSet);
-  const cacheWrite = formatActionCache(action.cacheWrite, action.writeTelemetry, glyphSet);
-  return [
-    fitLine(`  input ${action.input} \xB7 output ${action.output}`, width),
-    fitLine(`  cache read ${cacheRead} \xB7 write ${cacheWrite}`, width),
-    fitLine(`  reasoning ${action.reasoning} \xB7 steps ${action.steps}`, width)
-  ];
-}
-function formatActionCache(value, telemetry, glyphSet) {
-  const missing = glyphSet === "unicode" ? "\xB7" : ".";
-  if (telemetry === "missing")
-    return missing;
-  if (value === undefined)
-    return missing;
-  return telemetry === "partial" ? `${value}+` : value;
-}
-function currentRow(label, value, width) {
-  return fitLine(`  ${label.padEnd(CURRENT_LABEL_WIDTH, " ")}${value}`, width);
-}
-function formatCurrentMetric(value, missing) {
-  return value === undefined ? missing : formatNumber(value);
-}
-function renderTrend(points, width, glyphSet) {
-  return scaleTrendPoints(points.slice(-width), glyphSet).join("");
-}
-function renderTrendLines(samples, percentage, width, glyphSet) {
-  const points = createTrendPoints(samples);
-  const values = points.flatMap((point) => point.kind === "value" && Number.isFinite(point.value) ? [point.value] : []);
-  const lowest = values.length === 0 ? "--" : `${Math.round(Math.min(...values) * 100)}%`;
-  const trend = renderTrend(points, Math.max(1, width - percentage.length - 2), glyphSet);
-  return [fitLine(`${trend}  ${percentage}`, width), currentRow("lowest", lowest, width)];
-}
-function formatNumber(value) {
-  if (value < 1000)
-    return `${value}`;
-  if (value < 1e6)
-    return `${trim(value / 1000)}K`;
-  return `${trim(value / 1e6)}M`;
-}
-function trim(value) {
-  return Number.isInteger(value) ? `${value}` : value.toFixed(1).replace(/\.0$/, "");
-}
-function fitLine(value, width) {
-  return value.length <= width ? value : `${value.slice(0, Math.max(0, width - 1))}\u2026`;
-}
-
 // src/render.ts
 function renderSidebarContent(samples, now, options = {}) {
-  return renderCacheScouter(createSnapshot(samples, now), samples, options);
+  const cacheDropRows = options.cacheDropEpisode === undefined ? [] : renderCacheDropRows(options.cacheDropEpisode, options);
+  return renderCacheScouter({ ...createSnapshot(samples, now), cacheDropRows }, samples, options);
 }
 function createSnapshot(samples, now) {
   const current = samples.at(-1);
@@ -528,6 +702,7 @@ function sortSamples(samples) {
 function registerCacheScouter(api, runtime = {}) {
   const clock = runtime.clock ?? systemClock;
   const [revision, setRevision] = createSignal(0);
+  const cacheDropEpisodes = new Map;
   const cleanups = [];
   let disposed = false;
   let unregisterLifecycle;
@@ -535,6 +710,7 @@ function registerCacheScouter(api, runtime = {}) {
     if (disposed)
       return;
     disposed = true;
+    cacheDropEpisodes.clear();
     for (const cleanup of cleanups.reverse())
       cleanup();
     if (unregister && unregisterLifecycle !== undefined) {
@@ -544,7 +720,11 @@ function registerCacheScouter(api, runtime = {}) {
     }
   };
   registerEvent(api, cleanups, setRevision);
-  registerSlot(api, clock, revision);
+  registerSlot(api, {
+    clock,
+    revision,
+    cacheDropEpisodes
+  });
   try {
     unregisterLifecycle = api.lifecycle.onDispose(() => dispose(false));
   } catch (error) {
@@ -576,7 +756,7 @@ function registerEvent(api, cleanups, setRevision) {
     logBoundaryError("setup.event.on", error);
   }
 }
-function registerSlot(api, clock, revision) {
+function registerSlot(api, runtime) {
   try {
     api.slots.register({
       order: 220,
@@ -587,8 +767,7 @@ function registerSlot(api, clock, revision) {
           return _$createComponent(CacheScouterSidebar, {
             api,
             sessionID: session_id,
-            clock,
-            revision
+            runtime
           });
         }
       }
@@ -599,7 +778,28 @@ function registerSlot(api, clock, revision) {
   }
 }
 function CacheScouterSidebar(props) {
-  return safeSidebarSlot("slot.sidebar_content", props.revision, () => renderSidebarContent(readSessionSamples(props.api.kv, props.sessionID, props.api.state.session.messages(props.sessionID)), props.clock.now()));
+  return safeSidebarSlot("slot.sidebar_content", props.runtime.revision, () => {
+    const messages = props.api.state.session.messages(props.sessionID);
+    const samples = readSessionSamples(props.api.kv, props.sessionID, messages);
+    const previousCacheDropEpisode = props.runtime.cacheDropEpisodes.get(props.sessionID);
+    const cacheDropEpisode = detectCacheDropEpisode(samples, {
+      ...previousCacheDropEpisode === undefined ? {} : {
+        previous: previousCacheDropEpisode
+      },
+      promptForAction() {
+        return;
+      }
+    });
+    if (cacheDropEpisode === undefined)
+      props.runtime.cacheDropEpisodes.delete(props.sessionID);
+    else
+      props.runtime.cacheDropEpisodes.set(props.sessionID, cacheDropEpisode);
+    return renderSidebarContent(samples, props.runtime.clock.now(), {
+      ...cacheDropEpisode === undefined ? {} : {
+        cacheDropEpisode
+      }
+    });
+  });
 }
 function recordStepEndedEvent(api, event, setRevision) {
   const sample = sampleForStepEndedEvent(event, api.state.session.messages(eventSessionID(event)));
@@ -620,13 +820,18 @@ function safeSidebarSlot(scope, revision, render) {
       _$setProp(_el$, "flexShrink", 0);
       _$setProp(_el$, "flexDirection", "column");
       _$insert(_el$, () => {
-        revision();
-        return render().split(`
+        try {
+          revision();
+          return render().split(`
 `).map((line) => (() => {
-          var _el$2 = _$createElement("text");
-          _$insert(_el$2, line);
-          return _el$2;
-        })());
+            var _el$2 = _$createElement("text");
+            _$insert(_el$2, line);
+            return _el$2;
+          })());
+        } catch (error) {
+          logBoundaryError(scope, error);
+          return [];
+        }
       });
       return _el$;
     })();
